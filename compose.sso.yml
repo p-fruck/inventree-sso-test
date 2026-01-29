@@ -1,0 +1,104 @@
+services:
+  # override existing inventree-server
+  inventree-server:
+    ports: # expose the HTTP port of the oidc-server-mock running as sidecar
+      - '${OIDC_HTTP_PORT}:${OIDC_HTTP_PORT}'
+    environment:
+      INVENTREE_LOG_LEVEL: DEBUG # we want to get all those logs!
+      # enable signup without email server being configured
+      INVENTREE_EMAIL_BACKEND: django.core.mail.backends.console.EmailBackend
+      INVENTREE_SOCIAL_BACKENDS: allauth.socialaccount.providers.openid_connect
+      INVENTREE_SOCIAL_PROVIDERS: |
+        {
+            "openid_connect": {
+                "OAUTH_PKCE_ENABLED": true,
+                "APPS": [
+                    {
+                        "provider_id": "my-sso-provider",
+                        "name": "SSO Provider",
+                        "client_id": "inventree",
+                        "secret": "inventree",
+                        "settings": {
+                            "server_url": "http://oidc.localhost:${OIDC_HTTP_PORT}"
+                        }
+                    }
+                ]
+            }
+        }
+  oidc-server-mock:
+    container_name: oidc-server-mock
+    image: ghcr.io/soluto/oidc-server-mock:latest
+    network_mode: "service:inventree-server"  # run as sidecar
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:${OIDC_HTTP_PORT}
+      SERVER_OPTIONS_INLINE: |
+        {
+          "AccessTokenJwtType": "JWT",
+          "Discovery": {
+            "ShowKeySet": true
+          },
+          "Authentication": {
+            "CookieSameSiteMode": "Lax",
+            "CheckSessionCookieSameSiteMode": "Lax"
+          }
+        }
+      LOGIN_OPTIONS_INLINE: |
+        {
+          "AllowRememberLogin": false
+        }
+      LOGOUT_OPTIONS_INLINE: |
+        {
+          "AutomaticRedirectAfterSignOut": true
+        }
+      API_SCOPES_INLINE: |
+        - Name: groups
+      API_RESOURCES_INLINE: |
+        - Name: inventree
+          Scopes:
+            - groups
+      USERS_CONFIGURATION_INLINE: |
+        [
+          {
+            "SubjectId":"1",
+            "Username": "admin",
+            "Password": "admin",
+            "Claims": [
+              {
+                "Type": "name",
+                "Value": "Armin DeAdmin",
+                "ValueType": "string"
+              },
+              {
+                "Type": "email",
+                "Value": "admin@localhost",
+                "ValueType": "string"
+              },
+              {
+                "Type": "groups",
+                "Value": '["inventree-admin"]',
+                "ValueType": "json"
+              }
+            ]
+          }
+        ]
+      CLIENTS_CONFIGURATION_INLINE: |
+        [
+          {
+            "ClientId": "inventree",
+            "ClientSecrets": ["inventree"],
+            "Description": "InvenTree",
+            "AllowedGrantTypes": ["authorization_code"],
+            "AllowAccessTokensViaBrowser": true,
+            "RedirectUris": ["http://inventree.localhost:${INVENTREE_HTTP_PORT}/accounts/my-sso-provider/login/callback"],
+            "AllowedScopes": ["openid", "profile", "email"],
+            "IdentityTokenLifetime": 3600,
+            "AccessTokenLifetime": 3600
+          }
+        ]
+      ASPNET_SERVICES_OPTIONS_INLINE: |
+        {
+          "ForwardedHeadersOptions": {
+            "ForwardedHeaders" : "All"
+          }
+        }
